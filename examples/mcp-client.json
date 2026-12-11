@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "line": {
+      "url": "https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_YOUR_MCP_AUTH_TOKEN"
+      }
+    }
+  }
+}

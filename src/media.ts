@@ -1,0 +1,83 @@
+import type { Env, MediaRow } from './types';
+import { AppError, assertAllowed, backoff, conversationFilter, readLimited } from './security';
+
+export async function processMedia(env: Env, limit = 3): Promise<void> {
+  const now = Date.now();
+  const filter = conversationFilter(env,'conversation_id');
+  const jobs = await env.DB.prepare(`SELECT * FROM media WHERE
+    (status='deleting' OR (status IN ('pending','processing') AND ${filter.sql})) AND next_attempt_at<=? AND lease_until<=?
+    ORDER BY CASE WHEN status='deleting' THEN 0 ELSE 1 END,created_at LIMIT ?`).bind(...filter.values,now,now,limit).all<MediaRow>();
+  for (const candidate of jobs.results) {
+    const job = await env.DB.prepare(`UPDATE media SET lease_until=?,attempts=attempts+1,
+      status=CASE WHEN status='deleting' THEN 'deleting' ELSE 'processing' END,updated_at=?
+      WHERE message_id=? AND lease_until<=? AND status IN ('pending','processing','deleting') RETURNING *`)
+      .bind(now+120_000,now,candidate.message_id,now).first<MediaRow>();
+    if (!job) continue;
+    try {
+      if (job.status === 'deleting') {
+        await env.MEDIA.delete(job.object_key);
+        await env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,content_type=NULL,byte_length=NULL,error_code=NULL,updated_at=? WHERE message_id=?")
+          .bind(Date.now(),job.message_id).run();
+        continue;
+      }
+      if (!env.LINE_CHANNEL_ACCESS_TOKEN) throw new Error('line_not_configured');
+      const response = await fetch(`https://api-data.line.me/v2/bot/message/${encodeURIComponent(job.message_id)}/content`, {
+        headers:{Authorization:`Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}`}, signal:AbortSignal.timeout(15_000), redirect:'manual',
+      });
+      if (response.status === 404 || response.status === 410) {
+        await response.body?.cancel();
+        await env.DB.prepare("UPDATE media SET status='unavailable',error_code='line_content_unavailable',lease_until=0,updated_at=? WHERE message_id=? AND status='processing'")
+          .bind(Date.now(),job.message_id).run();
+        continue;
+      }
+      if (response.status !== 200) { await response.body?.cancel(); throw new Error(`line_http_${response.status}`); }
+      const configuredMax = Number(env.MAX_MEDIA_BYTES ?? 20_971_520);
+      const max = Number.isFinite(configuredMax) && configuredMax > 0 ? Math.min(configuredMax,20_971_520) : 20_971_520;
+      if (Number(response.headers.get('content-length')) > max) {
+        await response.body?.cancel();
+        throw new AppError('body_too_large',413);
+      }
+      const data = await readLimited(response.body,max);
+      const type = response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream';
+      await env.MEDIA.put(job.object_key,data,{httpMetadata:{contentType:type}});
+      // If an unsend arrived during the download, never make the object readable.
+      const update = await env.DB.prepare(`UPDATE media SET status='ready',content_type=?,byte_length=?,lease_until=0,error_code=NULL,updated_at=?
+        WHERE message_id=? AND status='processing' AND NOT EXISTS(SELECT 1 FROM unsent_messages WHERE message_id=?)`)
+        .bind(type,data.length,Date.now(),job.message_id,job.message_id).run();
+      if (update.meta.changes === 0) {
+        await env.MEDIA.delete(job.object_key);
+        await env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,updated_at=? WHERE message_id=? AND status='deleting'")
+          .bind(Date.now(),job.message_id).run();
+      }
+    } catch (error) {
+      const tooLarge = error instanceof AppError && error.code === 'body_too_large';
+      // Error bodies and tokens are never recorded. Deletion retries are unlimited.
+      const status = job.status === 'deleting' ? 'deleting' : tooLarge ? 'too_large' : job.attempts >= 12 ? 'failed' : 'pending';
+      await env.DB.prepare(`UPDATE media SET status=?,lease_until=0,next_attempt_at=?,error_code=?,updated_at=?
+        WHERE message_id=? AND status=?`)
+        .bind(status,Date.now()+backoff(job.attempts),tooLarge?'media_size_limit':'media_fetch_failed',Date.now(),job.message_id,job.status).run();
+    }
+  }
+}
+
+export async function getMedia(env: Env, messageId: string): Promise<{ row: MediaRow; object: R2ObjectBody }> {
+  const row = await env.DB.prepare('SELECT * FROM media WHERE message_id=?').bind(messageId).first<MediaRow>();
+  if (!row) throw new AppError('media_not_found',404);
+  assertAllowed(env,row.conversation_id);
+  if (row.status !== 'ready') throw new AppError(`media_${row.status}`,409);
+  const object = await env.MEDIA.get(row.object_key);
+  if (!object) throw new AppError('media_not_found',404);
+  return {row,object};
+}
+
+export async function downloadMedia(env: Env, messageId: string): Promise<Response> {
+  const {row,object} = await getMedia(env,messageId);
+  return new Response(object.body, {headers:{
+    'Content-Type':row.content_type ?? 'application/octet-stream',
+    'Content-Length':String(object.size),
+    'Content-Disposition':`attachment; filename="${messageId}"`,
+    'Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff',
+    'Content-Security-Policy':"default-src 'none'; sandbox",
+  }});
+}

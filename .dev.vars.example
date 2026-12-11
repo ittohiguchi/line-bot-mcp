@@ -1,0 +1,7 @@
+# Local development ONLY. For production, use the setup skill's initial-deploy
+# helper for a new Worker, or npm run secrets for an existing Worker.
+LINE_CHANNEL_SECRET=local-test-channel-secret
+LINE_CHANNEL_ACCESS_TOKEN=local-test-access-token
+MCP_AUTH_TOKEN=local-test-mcp-token-at-least-32-characters
+# Only needed for approval policy. Never share this with the MCP client.
+MCP_ADMIN_TOKEN=local-test-admin-token-different-from-mcp-token

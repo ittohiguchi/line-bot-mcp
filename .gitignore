@@ -1,0 +1,17 @@
+node_modules/
+.wrangler/
+.cloudflare/
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+dist/
+coverage/
+*.log
+.DS_Store
+secrets*.json
+.secrets/
+project.local.json
+.local/
+*.private.json
+docs/SETUP-STATE.md

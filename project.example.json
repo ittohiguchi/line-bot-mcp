@@ -1,0 +1,10 @@
+{
+  "agentName": "",
+  "accountId": "",
+  "workerName": "line-bot-mcp",
+  "databaseName": "line-bot-mcp",
+  "databaseId": "",
+  "mediaBucketName": "line-bot-mcp-media",
+  "sendPolicy": "auto",
+  "allowedConversations": "*"
+}

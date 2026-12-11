@@ -1,0 +1,4 @@
+interface:
+  display_name: "LINE Botの対話型セットアップ"
+  short_description: "自分のエージェント用LINEを構築し、ログイン・SMS待ちから再開する"
+  default_prompt: "$setup-line-bot を使って、このrepoを自分のエージェント用LINEとしてセットアップして。"
