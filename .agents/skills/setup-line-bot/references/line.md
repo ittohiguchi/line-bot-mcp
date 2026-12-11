@@ -8,6 +8,8 @@
 4. [LINE Developers Console](https://developers.line.biz/console/)で生成されたチャネルを開き、Basic ID・表示名を照合する。
 5. Channel SecretとChannel Access Tokenを、[公開手順](setup.md)のSecrets入力へ渡す。
 
+新規作成フォームでは、登録用メール、業種・用途、ビジネスマネージャー組織も設定する。初回の管理画面には情報利用・グループ各社への情報提供、Messaging APIの有効化にはAPI利用規約の同意が表示される。[本人操作と再開](interaction.md)に沿って、画面に表示された内容を本人に確認して進める。
+
 ## Webhook
 
 公開されたWorkerのオリジン（例：`https://WORKER.SUBDOMAIN.workers.dev`）を`URL`へ指定する。スクリプトは`/webhook`を付けて登録する。

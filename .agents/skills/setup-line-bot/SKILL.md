@@ -9,6 +9,8 @@ description: "このLINE Bot MCPリポジトリでLINE公式アカウントとCl
 
 新規アカウントの表示名には利用者のエージェント名を使う。会話や`agentName`から決め、不明な場合は本人に聞く。既存環境では現在の設定を引き継ぐ。
 
+新規導入で不足している表示名・LINE登録用メール・MCP接続先のアプリ名は、最初にまとめて確認する。
+
 ## 手順
 
 1. [構築・公開](references/setup.md)で、Cloudflareの対象、D1・R2、migrationを整える。
