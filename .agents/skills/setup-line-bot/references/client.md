@@ -8,7 +8,13 @@
 2. クライアントへ登録し、接続とツール検出を確認する。
 3. `line_get_usage`でLINE APIへの接続と利用枠を確認する。
 4. Botの友だち追加URLを本人へ案内し、目印付きのテスト発言を送ってもらう。`line_get_updates`で保存を確認する。受信した画像は保存状態と認証付き取得まで確認する。
-5. 投稿テストでは本人が指定した宛先・本文で1件送り、同じ`idempotency_key`で結果を確認する。
+5. 投稿テストでは本人が指定した宛先・本文で1件送り、同じ宛先・本文・`idempotency_key`で再試行して送信IDの一致を確認する。本人のLINEにも返信が届いたことを確認する。
+
+### ChatGPTデスクトップ・Codex
+
+共有設定は`~/.codex/config.toml`。`[mcp_servers.line_bot]`の`url`へWorkerの`/mcp`を指定し、`http_headers`に認証ヘッダーを設定する。既存の同名設定があれば対象を照合して更新する。
+
+デスクトップでは「Settings → MCP servers」で対象サーバーをRestartし、`/mcp`で接続を確認する。CLIの設定認識、smokeの疎通、アプリでのツール検出をそれぞれ進捗へ記録する。詳細は[公式のMCP設定](https://learn.chatgpt.com/docs/extend/mcp)を参照する。
 
 ## ツールの使い方
 

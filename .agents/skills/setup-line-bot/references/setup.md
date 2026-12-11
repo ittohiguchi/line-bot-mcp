@@ -9,6 +9,8 @@
 3. `npx cf auth whoami`でCLIの認証先を確認する。ログインが必要なら`npx cf auth login --no-browser`でデバイス承認へ進む。
 4. 個別設定の`accountId`、`workerName`、`databaseName`、`databaseId`、`mediaBucketName`を対象に合わせる。新規環境では空いているリソース名を選び、既存環境ではIDと用途を照合する。
 
+既定のNodeが要件外なら、`npm exec --yes --package="node@$(cat .nvmrc)" -- npm ci`の形で指定版を使う。続くコマンドも同じNode版で実行する。
+
 | 設定ファイル | 用途 |
 | --- | --- |
 | `project.local.json` | アカウント・リソース・表示名・送信方針。別のファイルは`LINE_BOT_CONFIG`で指定可能 |
@@ -48,6 +50,8 @@ node .agents/skills/setup-line-bot/scripts/initial-deploy.mjs --apply
 ヘルパーは非表示入力を受け取り、`cf deploy --secrets-file /dev/stdin`でWorkerとSecretsを同時に公開する。macOS/Linux/WSL向け。同名Workerが見つかった場合は停止するため、アカウントと用途を照合し、新規構築なら空いている名前で進める。検証用の値を使う事前確認は`--dry-run`で実行できる。
 
 各Secretは対話入力または同名の環境変数で渡せる。対話入力でMCPトークンを空欄にするとヘルパーが生成し、本人の端末に表示する。公開されたWorker URLはヘルパーの出力、または管理画面の「ドメインとルート」で取得する。
+
+エージェントが非対話で実行する場合は、MCPトークンを事前生成して権限0600のローカルファイルへ保存し、ファイルから環境変数としてヘルパーへ渡す。
 
 ## 既存環境の更新
 

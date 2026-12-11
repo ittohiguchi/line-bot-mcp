@@ -10,6 +10,10 @@ try {
       method,headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
       ...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000),redirect:'error',
     });
+    if (response.status===404 && method==='GET' && path==='/channel/webhook/endpoint') {
+      await response.body?.cancel();
+      return {endpoint:null,active:false};
+    }
     if (!response.ok) { await response.body?.cancel();throw new Error(`LINE API HTTP ${response.status}`); }
     return response.json();
   }
