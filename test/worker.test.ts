@@ -240,7 +240,8 @@ describe('MCP protocol and authentication',()=>{
     fetchMock.mockResolvedValueOnce(Response.json({totalUsage:0}));
     const {body}=await rpc('tools/call',{name:'line_get_usage',arguments:{}});
     expect(body.result.isError).not.toBe(true);
-    expect(body.result.structuredContent).toEqual({policy:'auto',quota:{type:'limited',value:200},consumption:{totalUsage:0}});
+    expect(body.result.structuredContent).toMatchObject({policy:'auto',quota:{type:'limited',value:200},consumption:{totalUsage:0},
+      storage:{media_bytes:0,policy:{historyDays:90,mediaDays:30,databaseBytes:400000000,mediaBytes:5000000000}}});
     expect(fetchMock).toHaveBeenCalledTimes(2);
     for (const args of fetchMock.mock.calls) {
       const outbound=new Request(...args);

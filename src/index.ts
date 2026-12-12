@@ -4,6 +4,7 @@ import { receiveWebhook } from './webhook';
 import { processMedia, downloadMedia } from './media';
 import { approveSend, getSend, processOutbox, sendStatus } from './sending';
 import { handleMcp } from './mcp';
+import { maintainStorage } from './storage';
 
 const worker = {
   async fetch(request: Request,env: Env,ctx: ExecutionContext): Promise<Response> {
@@ -46,7 +47,10 @@ const worker = {
     }
   },
   async scheduled(_event: ScheduledController,env: Env,ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(Promise.all([processMedia(env,5),processOutbox(env,5)]).then(()=>undefined));
+    ctx.waitUntil((async()=>{
+      await maintainStorage(env);
+      await Promise.all([processMedia(env,5),processOutbox(env,5)]);
+    })());
   },
 } satisfies ExportedHandler<Env>;
 export default worker;

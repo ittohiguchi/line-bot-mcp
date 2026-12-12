@@ -6,5 +6,9 @@
   "databaseId": "",
   "mediaBucketName": "line-bot-mcp-media",
   "sendPolicy": "auto",
-  "allowedConversations": "*"
+  "allowedConversations": "*",
+  "historyRetentionDays": "90",
+  "mediaRetentionDays": "30",
+  "maxDatabaseBytes": "400000000",
+  "maxMediaStorageBytes": "5000000000"
 }

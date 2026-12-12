@@ -8,6 +8,7 @@
 2. `npm run setup:config`で`project.local.json`を用意する。このコマンドは既存の設定を維持する。
 3. `npx cf auth whoami`でCLIの認証先を確認する。ログインが必要なら`npx cf auth login --no-browser`でデバイス承認へ進む。
 4. 個別設定の`accountId`、`workerName`、`databaseName`、`databaseId`、`mediaBucketName`を対象に合わせる。新規環境では空いているリソース名を選び、既存環境ではIDと用途を照合する。
+5. [保存期間と容量](storage.md)を用途に合わせる。新規導入は履歴90日・ファイル30日を標準とし、既存環境では現在の設定と残したい期間を確認する。
 
 既定のNodeが要件外なら、`npm exec --yes --package="node@$(cat .nvmrc)" -- npm ci`の形で指定版を使う。続くコマンドも同じNode版で実行する。
 
@@ -36,7 +37,7 @@ CLOUDFLARE_ACCOUNT_ID=ACCOUNT_ID npx cf r2 buckets create --name BUCKET_NAME --s
 
 返されたD1 ID・名前とR2名を個別設定へ反映する。R2の利用開始は[本人操作](interaction.md)と組み合わせて進める。
 
-`npm run setup:cloudflare`でD1・R2のIDと名前を照合し、リモートDBへ未適用migrationを適用する。ローカルDBには`npm run db:local`を使う。`cf d1 migrations apply`の既定対象はリモートで、ローカル対象は`--local`で指定する。
+`npm run setup:cloudflare`でD1・R2のIDと名前を照合し、リモートDBへ未適用migrationとR2の保存期間ルールを適用する。R2はこのBot専用のStandardバケットを使う。ローカルDBには`npm run db:local`を使う。`cf d1 migrations apply`の既定対象はリモートで、ローカル対象は`--local`で指定する。
 
 ## 新規Workerの初回公開
 

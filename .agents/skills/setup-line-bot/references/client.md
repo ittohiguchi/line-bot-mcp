@@ -26,9 +26,11 @@
 | `line_get_media` | 保存メディアの取得 |
 | `line_push_message` | テキスト投稿 |
 | `line_get_send_status` | 投稿の処理状態 |
-| `line_get_usage` | LINEの月間枠・使用量・送信方針 |
+| `line_get_usage` | LINEの月間枠・使用量・送信方針、D1・R2の保存量 |
 
 新着取得は`after_cursor: 0`から始め、ページ全体の処理成功後に`next_cursor`を保存する。`has_more: true`なら続けて取得し、絞り込み条件ごとにカーソルを保持する。
+
+履歴・ファイルは[保存期間と容量](storage.md)に応じて自動整理する。保存期間の変更と使用量の確認も同ページを参照する。
 
 投稿の再試行には、最初と同じ宛先・本文・`idempotency_key`を使う。`accepted`はLINEによる受付を表す。初回試行から23時間を過ぎた結果不明の投稿は`uncertain`となり、処理を停止する。
 

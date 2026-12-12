@@ -17,6 +17,10 @@ export default defineConfig({
       ALLOWED_CONVERSATIONS: bindings.text(project.allowedConversations),
       MCP_AUTH_HEADER: bindings.text('Authorization'),
       MAX_MEDIA_BYTES: bindings.text('20971520'),
+      HISTORY_RETENTION_DAYS: bindings.text(project.historyRetentionDays),
+      MEDIA_RETENTION_DAYS: bindings.text(project.mediaRetentionDays),
+      MAX_DATABASE_BYTES: bindings.text(project.maxDatabaseBytes),
+      MAX_STORAGE_MEDIA_BYTES: bindings.text(project.maxMediaStorageBytes),
       DB: bindings.d1({
         name: project.databaseName,
         id: project.databaseId||LOCAL_DATABASE_ID,

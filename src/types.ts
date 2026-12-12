@@ -10,6 +10,10 @@ export interface Env {
   ALLOWED_CONVERSATIONS?: string;
   ALLOWED_ORIGINS?: string;
   MAX_MEDIA_BYTES?: string;
+  HISTORY_RETENTION_DAYS?: string;
+  MEDIA_RETENTION_DAYS?: string;
+  MAX_DATABASE_BYTES?: string;
+  MAX_STORAGE_MEDIA_BYTES?: string;
 }
 
 export interface OutboxRow {
@@ -38,4 +42,5 @@ export interface MediaRow {
   attempts: number;
   content_type: string | null;
   byte_length: number | null;
+  reserved_bytes: number;
 }

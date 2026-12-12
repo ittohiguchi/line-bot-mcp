@@ -1,5 +1,6 @@
 import type { Env } from './types';
 import { assertAllowed, conversationFilter } from './security';
+import { storageStatus } from './storage';
 export async function listConversations(env: Env,after: string,limit: number) {
   const filter = conversationFilter(env,'id');
   const rows = await env.DB.prepare(`SELECT id,type,active,first_seen_at,last_seen_at FROM conversations
@@ -21,7 +22,9 @@ export async function getUpdates(env: Env,base: string,after: number,limit: numb
     WHERE e.seq>?${conversation?' AND e.conversation_id=?':''} AND ${filter.sql} ORDER BY e.seq LIMIT ?`)
     .bind(after,...(conversation?[conversation]:[]),...filter.values,limit+1).all();
   const items = rows.results.slice(0,limit);
+  const storage=await storageStatus(env);
   return {events:items.map(row=>eventOutput(row,base)),next_cursor:items.at(-1)?.seq ?? after,has_more:rows.results.length>limit,
+    history_pruned:after<storage.pruned_seq,retention_floor_timestamp:storage.event_floor,
     cursor_rule:'Persist next_cursor only after processing the entire page successfully. Reuse the same conversation filter.'};
 }
 export async function history(env: Env,base: string,conversation: string,before: number,limit: number,query?: string) {

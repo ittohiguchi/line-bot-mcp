@@ -1,5 +1,6 @@
 import type { Env, MediaRow } from './types';
 import { AppError, assertAllowed, backoff, conversationFilter, readLimited } from './security';
+import { MAX_FILE_BYTES, queueOldMedia, reserveMedia, storagePolicy } from './storage';
 
 export async function processMedia(env: Env, limit = 3): Promise<void> {
   const now = Date.now();
@@ -16,8 +17,19 @@ export async function processMedia(env: Env, limit = 3): Promise<void> {
     try {
       if (job.status === 'deleting') {
         await env.MEDIA.delete(job.object_key);
-        await env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,content_type=NULL,byte_length=NULL,error_code=NULL,updated_at=? WHERE message_id=?")
+        await env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,reserved_bytes=0,content_type=NULL,byte_length=NULL,error_code=NULL,updated_at=? WHERE message_id=?")
           .bind(Date.now(),job.message_id).run();
+        continue;
+      }
+      const configuredMax = Number(env.MAX_MEDIA_BYTES ?? MAX_FILE_BYTES);
+      const max = Math.min(storagePolicy(env).mediaBytes,
+        Number.isFinite(configuredMax) && configuredMax > 0 ? Math.min(configuredMax,MAX_FILE_BYTES) : MAX_FILE_BYTES);
+      if (!(await reserveMedia(env,job.message_id,max))) {
+        // Make room before fetching content. The reservation is retried after confirmed deletion.
+        await queueOldMedia(env,now,10,true);
+        await env.DB.prepare(`UPDATE media SET status='pending',attempts=attempts-1,lease_until=0,
+          next_attempt_at=?,error_code='media_capacity_wait',updated_at=? WHERE message_id=? AND status='processing'`)
+          .bind(now+300_000,now,job.message_id).run();
         continue;
       }
       if (!env.LINE_CHANNEL_ACCESS_TOKEN) throw new Error('line_not_configured');
@@ -26,13 +38,12 @@ export async function processMedia(env: Env, limit = 3): Promise<void> {
       });
       if (response.status === 404 || response.status === 410) {
         await response.body?.cancel();
-        await env.DB.prepare("UPDATE media SET status='unavailable',error_code='line_content_unavailable',lease_until=0,updated_at=? WHERE message_id=? AND status='processing'")
+        await env.MEDIA.delete(job.object_key);
+        await env.DB.prepare("UPDATE media SET status='unavailable',reserved_bytes=0,error_code='line_content_unavailable',lease_until=0,updated_at=? WHERE message_id=? AND status='processing'")
           .bind(Date.now(),job.message_id).run();
         continue;
       }
       if (response.status !== 200) { await response.body?.cancel(); throw new Error(`line_http_${response.status}`); }
-      const configuredMax = Number(env.MAX_MEDIA_BYTES ?? 20_971_520);
-      const max = Number.isFinite(configuredMax) && configuredMax > 0 ? Math.min(configuredMax,20_971_520) : 20_971_520;
       if (Number(response.headers.get('content-length')) > max) {
         await response.body?.cancel();
         throw new AppError('body_too_large',413);
@@ -41,21 +52,27 @@ export async function processMedia(env: Env, limit = 3): Promise<void> {
       const type = response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream';
       await env.MEDIA.put(job.object_key,data,{httpMetadata:{contentType:type}});
       // If an unsend arrived during the download, never make the object readable.
-      const update = await env.DB.prepare(`UPDATE media SET status='ready',content_type=?,byte_length=?,lease_until=0,error_code=NULL,updated_at=?
+      const update = await env.DB.prepare(`UPDATE media SET status='ready',content_type=?,byte_length=?,reserved_bytes=?,lease_until=0,error_code=NULL,updated_at=?
         WHERE message_id=? AND status='processing' AND NOT EXISTS(SELECT 1 FROM unsent_messages WHERE message_id=?)`)
-        .bind(type,data.length,Date.now(),job.message_id,job.message_id).run();
+        .bind(type,data.length,data.length,Date.now(),job.message_id,job.message_id).run();
       if (update.meta.changes === 0) {
         await env.MEDIA.delete(job.object_key);
-        await env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,updated_at=? WHERE message_id=? AND status='deleting'")
+        await env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,reserved_bytes=0,byte_length=NULL,updated_at=? WHERE message_id=? AND status='deleting'")
           .bind(Date.now(),job.message_id).run();
       }
     } catch (error) {
       const tooLarge = error instanceof AppError && error.code === 'body_too_large';
       // Error bodies and tokens are never recorded. Deletion retries are unlimited.
-      const status = job.status === 'deleting' ? 'deleting' : tooLarge ? 'too_large' : job.attempts >= 12 ? 'failed' : 'pending';
+      let status = job.status === 'deleting' ? 'deleting' : tooLarge ? 'too_large' : job.attempts >= 12 ? 'failed' : 'pending';
+      let cleared=false;
+      if (status==='too_large' || status==='failed') {
+        try { await env.MEDIA.delete(job.object_key); cleared=true; }
+        catch { status='deleting'; }
+      }
       await env.DB.prepare(`UPDATE media SET status=?,lease_until=0,next_attempt_at=?,error_code=?,updated_at=?
+        ,reserved_bytes=CASE WHEN ? THEN 0 ELSE reserved_bytes END
         WHERE message_id=? AND status=?`)
-        .bind(status,Date.now()+backoff(job.attempts),tooLarge?'media_size_limit':'media_fetch_failed',Date.now(),job.message_id,job.status).run();
+        .bind(status,Date.now()+backoff(job.attempts),tooLarge?'media_size_limit':'media_fetch_failed',Date.now(),cleared?1:0,job.message_id,job.status).run();
     }
   }
 }

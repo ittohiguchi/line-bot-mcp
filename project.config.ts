@@ -11,6 +11,10 @@ export interface ProjectSettings {
   mediaBucketName: string;
   sendPolicy: 'auto'|'approval'|'disabled';
   allowedConversations: string;
+  historyRetentionDays: string;
+  mediaRetentionDays: string;
+  maxDatabaseBytes: string;
+  maxMediaStorageBytes: string;
 }
 
 const root=fileURLToPath(new URL('./',import.meta.url));
@@ -38,6 +42,12 @@ if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(project.workerName)) throw new Err
 if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(project.mediaBucketName)) throw new Error('mediaBucketName must be 3–63 lowercase letters, digits, or hyphens.');
 if (!project.databaseName.trim()) throw new Error('databaseName must not be empty.');
 if (!['auto','approval','disabled'].includes(project.sendPolicy)) throw new Error('sendPolicy must be auto, approval, or disabled.');
+for (const key of ['historyRetentionDays','mediaRetentionDays','maxDatabaseBytes','maxMediaStorageBytes'] as const) {
+  const minimum=key.endsWith('Days')?0:1;
+  if (!/^\d+$/.test(project[key])||!Number.isSafeInteger(Number(project[key]))||Number(project[key])<minimum) {
+    throw new Error(`${key} must be an integer string of at least ${minimum}.`);
+  }
+}
 
 // Stable local-only identity lets a fresh clone run D1 without a cloud account.
 export const LOCAL_DATABASE_ID='00000000-0000-4000-8000-000000000000';

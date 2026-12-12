@@ -7,6 +7,7 @@ import { AppError, policy, readLimited } from './security';
 import { getUpdates, history, listConversations } from './queries';
 import { getMedia } from './media';
 import { getSend, pushMessage, sendStatus } from './sending';
+import { storageStatus } from './storage';
 
 const conversationId = z.string().regex(/^[UCR][a-fA-F0-9]{32}$/);
 const limit = z.number().int().min(1).max(100).default(50);
@@ -65,7 +66,7 @@ export function createServer(env: Env,base: string): McpServer {
     inputSchema:{send_id:z.string().regex(/^[a-f0-9]{64}$/)},annotations:readAnnotations,
   },args=>safe(async()=>result(sendStatus(await getSend(env,args.send_id)))));
   server.registerTool('line_get_usage',{
-    description:'Read LINE monthly push quota and usage, plus send policy. Usage can lag. Group posts count recipients, not just API calls.',
+    description:'Read LINE monthly push quota, send policy, and bot storage usage/retention settings. Media bytes include reserved uploads. LINE usage can lag; group posts count recipients.',
     inputSchema:{},annotations:{...readAnnotations,openWorldHint:true},
   },()=>safe(async()=>{
     if (!env.LINE_CHANNEL_ACCESS_TOKEN) throw new AppError('line_not_configured',503);
@@ -74,7 +75,7 @@ export function createServer(env: Env,base: string): McpServer {
       if (!response.ok) { await response.body?.cancel(); throw new AppError(`line_http_${response.status}`,502); }
       return response.json();
     }));
-    return result({policy:policy(env),quota:data[0],consumption:data[1]});
+    return result({policy:policy(env),quota:data[0],consumption:data[1],storage:await storageStatus(env)});
   }));
   return server;
 }

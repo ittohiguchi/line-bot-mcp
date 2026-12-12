@@ -1,5 +1,6 @@
 import type { Env, OutboxRow } from './types';
 import { AppError, assertAllowed, backoff, conversationFilter, policy, sha256 } from './security';
+import { checkStorageAdmission } from './storage';
 
 export function sendStatus(row: OutboxRow) {
   return {send_id:row.id,conversation_id:row.conversation_id,status:row.status,
@@ -22,6 +23,7 @@ export async function pushMessage(env: Env, conversation: string, text: string, 
   const existing = await env.DB.prepare('SELECT * FROM outbox WHERE id=?').bind(id).first<OutboxRow>();
   if (existing && existing.payload_hash !== hash) throw new AppError('idempotency_key_conflict',409);
   if (existing && ['accepted','failed','uncertain'].includes(existing.status)) return sendStatus(existing);
+  if (!existing) await checkStorageAdmission(env);
   if (sendPolicy === 'disabled') throw new AppError('sending_disabled',403);
   if (!env.LINE_CHANNEL_ACCESS_TOKEN) throw new AppError('line_not_configured',503);
   const known = await env.DB.prepare('SELECT active FROM conversations WHERE id=?').bind(conversation).first<{active:number}>();

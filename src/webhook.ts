@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Env } from './types';
 import { AppError, isAllowed, json, readLimited, verifySignature } from './security';
+import { storageStatus } from './storage';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const eventSchema = z.object({
@@ -24,15 +25,23 @@ export async function receiveWebhook(request: Request, env: Env): Promise<Respon
   let body: z.infer<typeof webhookSchema>;
   try { body = webhookSchema.parse(JSON.parse(new TextDecoder().decode(bytes))); }
   catch { throw new AppError('invalid_webhook', 400); }
+  if (!body.events.length) return json({ok:true});
+  const storage=await storageStatus(env);
+  let capacityBlocked=false;
 
   // Acknowledge only AFTER each event and its durable media job have committed.
   // Partial completion is safe: LINE redelivery is deduplicated by webhookEventId.
   for (const event of body.events) {
+    if (event.timestamp<=storage.event_floor && event.type!=='unsend') continue;
     const source = event.source;
     if (!source) continue; // E.g. account-level events with no chat source.
     const conversation = source.type === 'group' ? source.groupId : source.type === 'room' ? source.roomId : source.userId;
     if (!conversation) throw new AppError('missing_conversation', 400);
     if (!isAllowed(env, conversation)) continue;
+    if (event.type!=='unsend' && storage.database_bytes>=storage.policy.databaseBytes) {
+      capacityBlocked=true;
+      continue;
+    }
     const now = Date.now();
     const message = event.message;
     const messageId = message?.id ?? event.unsend?.messageId ?? null;
@@ -64,8 +73,9 @@ export async function receiveWebhook(request: Request, env: Env): Promise<Respon
       const external = message.contentProvider?.type === 'external';
       statements.push(env.DB.prepare(`INSERT INTO media (message_id,conversation_id,object_key,status,created_at,updated_at)
         SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM unsent_messages WHERE message_id=?)
+        AND EXISTS (SELECT 1 FROM events WHERE event_id=?)
         ON CONFLICT(message_id) DO NOTHING`)
-        .bind(message.id,conversation,`line/${conversation}/${message.id}`,external ? 'external' : 'pending',now,now,message.id));
+        .bind(message.id,conversation,`line/${conversation}/${message.id}`,external ? 'external' : 'pending',now,now,message.id,event.webhookEventId));
     }
     if (event.type === 'unsend' && event.unsend) {
       const target = event.unsend.messageId;
@@ -75,7 +85,9 @@ export async function receiveWebhook(request: Request, env: Env): Promise<Respon
         env.DB.prepare("UPDATE media SET status='deleting',next_attempt_at=0,updated_at=? WHERE message_id=? AND conversation_id=?").bind(now,target,conversation),
       );
     }
-    await env.DB.batch(statements);
+    const written=await env.DB.batch(statements);
+    storage.database_bytes=written.at(-1)!.meta.size_after;
   }
+  if (capacityBlocked) throw new AppError('storage_capacity_retry_later',503);
   return json({ok: true});
 }

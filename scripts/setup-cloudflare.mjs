@@ -1,5 +1,6 @@
 import { cfJson,config,migrationArgs,runCf } from './cf.mjs';
-import { requireDeploymentSettings } from '../project.config.ts';
+import { project,requireDeploymentSettings } from '../project.config.ts';
+import { configureLifecycle } from './storage-lifecycle.mjs';
 
 try {
   requireDeploymentSettings();
@@ -11,5 +12,6 @@ try {
   if (bucket.name!==MEDIA.name) throw new Error('The configured R2 bucket does not match.');
   // Existing production resources must resolve; never replace a missing database.
   runCf(migrationArgs('remote'));
-  console.log('D1・R2の確認とリモートDBのマイグレーションが完了しました。Workerの新規・更新に応じた公開手順へ進んでください。');
+  configureLifecycle(cfJson,runCf,MEDIA.name,project.mediaRetentionDays);
+  console.log('D1・R2の確認、DBマイグレーション、R2の保存期間設定が完了しました。Workerの公開手順へ進んでください。');
 } catch(error) { console.error(error.message);process.exitCode=1; }

@@ -11,7 +11,7 @@
     "dev": "cf dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:cli": "node --test scripts/check-cf.mjs scripts/check-line.mjs",
+    "test:cli": "node --test scripts/check-cf.mjs scripts/check-line.mjs scripts/check-storage.mjs",
     "check": "npm run typecheck && npm test && npm run test:cli && npm run build",
     "build": "cf build",
     "db:local": "node scripts/migrate-db.mjs --local",
