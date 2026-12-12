@@ -115,7 +115,9 @@ export async function processOutbox(env: Env,limit=5): Promise<void> {
   if (policy(env)==='disabled') return;
   const now = Date.now();
   const filter = conversationFilter(env,'conversation_id');
-  const rows = await env.DB.prepare(`SELECT id,conversation_id FROM outbox WHERE status IN ('pending','processing') AND lease_until<=? AND next_attempt_at<=? AND ${filter.sql} ORDER BY created_at LIMIT ?`)
-    .bind(now,now,...filter.values,limit).all<{id:string;conversation_id:string}>();
-  for (const row of rows.results) await processSend(env,row.id);
+  const pages=await env.DB.batch<OutboxRow>(['pending','processing'].map(status=>env.DB.prepare(`
+    SELECT * FROM outbox WHERE status=? AND next_attempt_at<=? AND ${filter.sql}
+    ORDER BY next_attempt_at,lease_until LIMIT ?`).bind(status,now,...filter.values,limit)));
+  const rows=pages.flatMap(page=>page.results).filter(row=>row.lease_until<=now).sort((a,b)=>a.created_at-b.created_at).slice(0,limit);
+  for (const row of rows) await processSend(env,row.id);
 }

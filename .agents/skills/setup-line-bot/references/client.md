@@ -4,7 +4,7 @@
 
 利用するMCPクライアントを確認する。接続先は公開したWorkerの`/mcp`、TransportはStreamable HTTP、ヘッダーは`Authorization: Bearer <MCP_AUTH_TOKEN>`。[接続設定の例](../../../../examples/mcp-client.json)をクライアントの形式に合わせ、`.local/mcp-connection.private.json`へ権限0600で保存する。
 
-1. `npm run smoke -- URL`でhealth、認証エラー応答、MCP初期化、7ツールの列挙、D1読み取りを確認する。`URL`はWorkerのオリジン。
+1. `npm run smoke -- URL`でhealth、認証エラー応答、MCP初期化、8ツールの列挙、D1読み取りを確認する。`URL`はWorkerのオリジン。
 2. クライアントへ登録し、接続とツール検出を確認する。
 3. `line_get_usage`でLINE APIへの接続と利用枠を確認する。
 4. Botの友だち追加URLを本人へ案内し、目印付きのテスト発言を送ってもらう。`line_get_updates`で保存を確認する。受信した画像は保存状態と認証付き取得まで確認する。
@@ -27,10 +27,12 @@
 | `line_push_message` | テキスト投稿 |
 | `line_get_send_status` | 投稿の処理状態 |
 | `line_get_usage` | LINEの月間枠・使用量・送信方針、D1・R2の保存量 |
+| `line_export_data` | 保存中の履歴をJSONLで取得。添付ファイルとまとめてPCへ保存 |
 
 新着取得は`after_cursor: 0`から始め、ページ全体の処理成功後に`next_cursor`を保存する。`has_more: true`なら続けて取得し、絞り込み条件ごとにカーソルを保持する。
 
 履歴・ファイルは[保存期間と容量](storage.md)に応じて自動整理する。保存期間の変更と使用量の確認も同ページを参照する。
+長期保存には[エクスポート](export.md)を使う。
 
 投稿の再試行には、最初と同じ宛先・本文・`idempotency_key`を使う。`accepted`はLINEによる受付を表す。初回試行から23時間を過ぎた結果不明の投稿は`uncertain`となり、処理を停止する。
 

@@ -188,8 +188,13 @@ describe('Real-world send failure modes',()=>{
     await env.DB.prepare("UPDATE outbox SET status='processing',first_attempt_at=?,lease_until=?,attempts=1 WHERE id=?")
       .bind(Date.now()-120000,Date.now()-60000,draft.send_id).run();
     fetchMock.mockResolvedValueOnce(new Response('{}',{status:409,headers:{'x-line-accepted-request-id':'previously-accepted'}}));
+    const cleanup=createExecutionContext();
+    await worker.scheduled(createScheduledController({scheduledTime:Date.UTC(2026,11,12,0,0)}),env,cleanup);
+    await waitOnExecutionContext(cleanup);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await getSend(env,draft.send_id)).status).toBe('processing');
     const ctx=createExecutionContext();
-    await worker.scheduled(createScheduledController(),env,ctx);
+    await worker.scheduled(createScheduledController({scheduledTime:Date.UTC(2026,11,12,0,10)}),env,ctx);
     await waitOnExecutionContext(ctx);
     expect((await getSend(env,draft.send_id)).status).toBe('accepted');
   });
@@ -226,7 +231,7 @@ describe('MCP protocol and authentication',()=>{
     expect(initialized.response.status).toBe(200);
     expect(initialized.body.result.serverInfo.name).toBe('line-bot-mcp');
     const listed=await rpc('tools/list',{});
-    expect(listed.body.result.tools).toHaveLength(7);
+    expect(listed.body.result.tools).toHaveLength(8);
     expect(listed.body.result.tools.map((x:any)=>x.name)).toContain('line_push_message');
   });
   it('returns real D1 data through tools/call and no-store headers',async()=>{

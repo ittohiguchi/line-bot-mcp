@@ -11,7 +11,7 @@
     "dev": "cf dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:cli": "node --test scripts/check-cf.mjs scripts/check-line.mjs scripts/check-storage.mjs",
+    "test:cli": "node --test scripts/check-cf.mjs scripts/check-line.mjs scripts/check-storage.mjs scripts/check-export.mjs",
     "check": "npm run typecheck && npm test && npm run test:cli && npm run build",
     "build": "cf build",
     "db:local": "node scripts/migrate-db.mjs --local",
@@ -23,7 +23,8 @@
     "secrets": "node scripts/set-secrets.mjs",
     "line:configure": "node scripts/configure-line.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "approve": "node scripts/approve.mjs"
+    "approve": "node scripts/approve.mjs",
+    "export": "node scripts/export-data.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

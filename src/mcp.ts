@@ -8,6 +8,7 @@ import { getUpdates, history, listConversations } from './queries';
 import { getMedia } from './media';
 import { getSend, pushMessage, sendStatus } from './sending';
 import { storageStatus } from './storage';
+import { exportPage,exportSchema } from './export';
 
 const conversationId = z.string().regex(/^[UCR][a-fA-F0-9]{32}$/);
 const limit = z.number().int().min(1).max(100).default(50);
@@ -55,6 +56,16 @@ export function createServer(env: Env,base: string): McpServer {
     if (['image/jpeg','image/png','image/gif','image/webp'].includes(mimeType)) content.push({type:'image',mimeType,data:blob});
     else content.push({type:'resource',resource:{uri:`line-media:///${args.message_id}`,mimeType,blob}});
     return {content,structuredContent:metadata};
+  }));
+  server.registerTool('line_export_data',{
+    description:'Export retained chat events as paginated JSONL, including media download links. Save each page locally and repeat with next_cursor, through_cursor and retention_version. New messages are excluded after the first page. If cleanup changes the history window, restart the export. Available attachments can be downloaded with the same authentication.',
+    inputSchema:exportSchema,annotations:readAnnotations,
+  },args=>safe(async()=>{
+    const page=await exportPage(env,base,args);
+    return {structuredContent:page.metadata,content:[
+      {type:'text',text:JSON.stringify(page.metadata)},
+      {type:'resource',resource:{uri:`line-export://history/${args.after_cursor}.jsonl`,mimeType:'application/x-ndjson',text:page.ndjson}},
+    ]};
   }));
   server.registerTool('line_push_message',{
     description:'Send one text message to a known active chat. This consumes LINE push quota based on recipients. Reuse the SAME idempotency_key and payload after a timeout/retry; a changed payload with the same key is rejected. Policy auto sends immediately; approval queues for a separate administrator; disabled blocks. Never create a new key merely because the response was uncertain.',

@@ -5,6 +5,7 @@ import { processMedia, downloadMedia } from './media';
 import { approveSend, getSend, processOutbox, sendStatus } from './sending';
 import { handleMcp } from './mcp';
 import { maintainStorage } from './storage';
+import { downloadExport } from './export';
 
 const worker = {
   async fetch(request: Request,env: Env,ctx: ExecutionContext): Promise<Response> {
@@ -18,7 +19,7 @@ const worker = {
         ctx.waitUntil(processMedia(env,1).catch(()=>console.error('media_background_failed')));
         return response;
       }
-      if (path==='/mcp' || path.startsWith('/media/') || path.startsWith('/admin/')) {
+      if (path==='/mcp' || path==='/export' || path.startsWith('/media/') || path.startsWith('/admin/')) {
         if (!originAllowed(request,env)) return json({error:'invalid_origin'},403);
         const admin = path.startsWith('/admin/');
         if (admin && (!env.MCP_ADMIN_TOKEN || await sameSecret(env.MCP_ADMIN_TOKEN,env.MCP_AUTH_TOKEN ?? ''))) {
@@ -30,6 +31,7 @@ const worker = {
           return response;
         }
         if (path==='/mcp') return await handleMcp(request,env);
+        if (path==='/export' && request.method==='GET') return await downloadExport(request,env);
         const mediaMatch = path.match(/^\/media\/([a-zA-Z0-9_-]{1,128})$/);
         if (mediaMatch && request.method==='GET') return await downloadMedia(env,mediaMatch[1]);
         const approval = path.match(/^\/admin\/approvals\/([a-f0-9]{64})$/);
@@ -46,10 +48,13 @@ const worker = {
       return json({error:'internal_error'},500);
     }
   },
-  async scheduled(_event: ScheduledController,env: Env,ctx: ExecutionContext): Promise<void> {
+  async scheduled(event: ScheduledController,env: Env,ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil((async()=>{
-      await maintainStorage(env);
-      await Promise.all([processMedia(env,5),processOutbox(env,5)]);
+      // Each kind of background work gets a separate invocation's CPU budget.
+      const minute=new Date(event.scheduledTime).getUTCMinutes();
+      if (minute===0) await maintainStorage(env);
+      else if (minute%10===5) await processMedia(env,3,1);
+      else await processOutbox(env,1);
     })());
   },
 } satisfies ExportedHandler<Env>;

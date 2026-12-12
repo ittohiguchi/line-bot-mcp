@@ -2,13 +2,17 @@ import type { Env, MediaRow } from './types';
 import { AppError, assertAllowed, backoff, conversationFilter, readLimited } from './security';
 import { MAX_FILE_BYTES, queueOldMedia, reserveMedia, storagePolicy } from './storage';
 
-export async function processMedia(env: Env, limit = 3): Promise<void> {
+export async function processMedia(env: Env, limit = 3,fetchLimit=limit): Promise<void> {
   const now = Date.now();
   const filter = conversationFilter(env,'conversation_id');
-  const jobs = await env.DB.prepare(`SELECT * FROM media WHERE
-    (status='deleting' OR (status IN ('pending','processing') AND ${filter.sql})) AND next_attempt_at<=? AND lease_until<=?
-    ORDER BY CASE WHEN status='deleting' THEN 0 ELSE 1 END,created_at LIMIT ?`).bind(...filter.values,now,now,limit).all<MediaRow>();
-  for (const candidate of jobs.results) {
+  const pages=await env.DB.batch<MediaRow>(['deleting','pending','processing'].map(status=>env.DB.prepare(`
+    SELECT * FROM media WHERE status=? AND next_attempt_at<=? ${status==='deleting'?'':`AND ${filter.sql}`}
+    ORDER BY next_attempt_at,lease_until LIMIT ?`).bind(status,now,...(status==='deleting'?[]:filter.values),limit)));
+  const jobs=pages.flatMap(page=>page.results).filter(row=>row.lease_until<=now)
+    .sort((a,b)=>Number(b.status==='deleting')-Number(a.status==='deleting')||a.created_at-b.created_at).slice(0,limit);
+  let fetched=0;
+  for (const candidate of jobs) {
+    if (candidate.status!=='deleting' && fetched++>=fetchLimit) continue;
     const job = await env.DB.prepare(`UPDATE media SET lease_until=?,attempts=attempts+1,
       status=CASE WHEN status='deleting' THEN 'deleting' ELSE 'processing' END,updated_at=?
       WHERE message_id=? AND lease_until<=? AND status IN ('pending','processing','deleting') RETURNING *`)

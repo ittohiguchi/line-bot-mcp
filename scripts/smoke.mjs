@@ -14,7 +14,7 @@ try {
   if (unauthorized.status!==401) throw new Error('Unauthenticated MCP requests must be rejected.');
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers}}));
   const {tools}=await client.listTools();
-  if (tools.length!==7) throw new Error('Unexpected tool list.');
+  if (tools.length!==8) throw new Error('Unexpected tool list.');
   const listing=await client.callTool({name:'line_list_conversations',arguments:{limit:1}});
   if (listing.isError) throw new Error('Authenticated D1 read failed.');
   console.log(JSON.stringify({health:'ok',authentication:'ok',mcp:'ok',database:'ok',tools:tools.map(t=>t.name),sentMessages:0},null,2));

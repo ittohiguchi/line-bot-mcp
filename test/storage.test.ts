@@ -6,6 +6,8 @@ import { processMedia } from '../src/media';
 import { getUpdates } from '../src/queries';
 import { pushMessage } from '../src/sending';
 import { maintainStorage,reserveMedia,storageStatus } from '../src/storage';
+import { meterDatabase } from './meter-db';
+import { seedMaintenanceFixture } from './maintenance-fixture';
 
 const env=bindings as unknown as Env;
 const chat=`C${'a'.repeat(32)}`;
@@ -26,6 +28,16 @@ async function rerun(custom=env) {
   await maintainStorage(custom);
 }
 afterEach(()=>vi.unstubAllGlobals());
+
+it('keeps a dense cleanup sweep inside the daily D1 maintenance allowance',async()=>{
+  await seedMaintenanceFixture(env.DB);
+  const meter=meterDatabase(env.DB);
+  await maintainStorage({...env,DB:meter.database});
+  expect(meter.totals.calls).toBeLessThanOrEqual(3);
+  expect(meter.totals.rowsWritten).toBeLessThanOrEqual(700);
+  expect(meter.totals.rowsRead).toBeLessThanOrEqual(2500);
+  console.info('maintenance-cost',JSON.stringify({...meter.totals,dailyWritesAt24Runs:meter.totals.rowsWritten*24}));
+});
 
 it('expires history in bounded batches, reports cursor gaps, and ignores old redeliveries',async()=>{
   const old=event('old',Date.now()-91*DAY,true);
@@ -142,11 +154,11 @@ it('prunes oldest history at the size threshold even with age expiry disabled',a
   expect((await storageStatus(env)).event_floor).toBe(2000);
 });
 
-it('limits each history sweep to 100 events and keeps receive cursors increasing',async()=>{
+it('limits each history sweep to 25 events and keeps receive cursors increasing',async()=>{
   await ingest(Array.from({length:105},(_,i)=>event(`old-${i}`,Date.now()-100*DAY+i)));
   await maintainStorage(env);
-  expect(await env.DB.prepare('SELECT COUNT(*) n FROM events').first('n')).toBe(5);
-  await rerun();
+  expect(await env.DB.prepare('SELECT COUNT(*) n FROM events').first('n')).toBe(80);
+  for(let i=0;i<4;i++) await rerun();
   await ingest([event('new')]);
   const updates=await getUpdates(env,'https://example.test',105,10);
   expect(updates.events).toHaveLength(1);

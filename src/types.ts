@@ -43,4 +43,6 @@ export interface MediaRow {
   content_type: string | null;
   byte_length: number | null;
   reserved_bytes: number;
+  created_at: number;
+  lease_until: number;
 }
