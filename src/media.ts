@@ -1,12 +1,14 @@
 import type { Env, MediaRow } from './types';
 import { AppError, assertAllowed, backoff, conversationFilter, readLimited } from './security';
-import { MAX_FILE_BYTES, queueOldMedia, reserveMedia, storagePolicy } from './storage';
+import { MAX_FILE_BYTES, maintainStorage, reserveMedia, storagePolicy, holdCleanup } from './storage';
 
 export async function processMedia(env: Env, limit = 3,fetchLimit=limit): Promise<void> {
   const now = Date.now();
   const filter = conversationFilter(env,'conversation_id');
+  const deletionAllowed=`(cleanup_plan_id IS NULL OR (SELECT export_hold_until FROM storage_state WHERE id=1)<=${now}
+    OR EXISTS(SELECT 1 FROM cleanup_plans WHERE id=cleanup_plan_id AND urgent=1))`;
   const pages=await env.DB.batch<MediaRow>(['deleting','pending','processing'].map(status=>env.DB.prepare(`
-    SELECT * FROM media WHERE status=? AND next_attempt_at<=? ${status==='deleting'?'':`AND ${filter.sql}`}
+    SELECT * FROM media WHERE status=? AND next_attempt_at<=? ${status==='deleting'?`AND ${deletionAllowed}`:`AND ${filter.sql}`}
     ORDER BY next_attempt_at,lease_until LIMIT ?`).bind(status,now,...(status==='deleting'?[]:filter.values),limit)));
   const jobs=pages.flatMap(page=>page.results).filter(row=>row.lease_until<=now)
     .sort((a,b)=>Number(b.status==='deleting')-Number(a.status==='deleting')||a.created_at-b.created_at).slice(0,limit);
@@ -15,14 +17,19 @@ export async function processMedia(env: Env, limit = 3,fetchLimit=limit): Promis
     if (candidate.status!=='deleting' && fetched++>=fetchLimit) continue;
     const job = await env.DB.prepare(`UPDATE media SET lease_until=?,attempts=attempts+1,
       status=CASE WHEN status='deleting' THEN 'deleting' ELSE 'processing' END,updated_at=?
-      WHERE message_id=? AND lease_until<=? AND status IN ('pending','processing','deleting') RETURNING *`)
+      WHERE message_id=? AND lease_until<=? AND status IN ('pending','processing','deleting')
+      AND (status<>'deleting' OR ${deletionAllowed}) RETURNING *`)
       .bind(now+120_000,now,candidate.message_id,now).first<MediaRow>();
     if (!job) continue;
     try {
       if (job.status === 'deleting') {
         await env.MEDIA.delete(job.object_key);
-        await env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,reserved_bytes=0,content_type=NULL,byte_length=NULL,error_code=NULL,updated_at=? WHERE message_id=?")
-          .bind(Date.now(),job.message_id).run();
+        await env.DB.batch([
+          env.DB.prepare(`UPDATE storage_state SET retention_version=retention_version+1 WHERE id=1
+            AND EXISTS(SELECT 1 FROM media WHERE message_id=? AND cleanup_plan_id IS NOT NULL AND status='deleting')`).bind(job.message_id),
+          env.DB.prepare("UPDATE media SET status='deleted',lease_until=0,reserved_bytes=0,content_type=NULL,byte_length=NULL,error_code=NULL,updated_at=? WHERE message_id=?")
+            .bind(Date.now(),job.message_id),
+        ]);
         continue;
       }
       const configuredMax = Number(env.MAX_MEDIA_BYTES ?? MAX_FILE_BYTES);
@@ -30,7 +37,7 @@ export async function processMedia(env: Env, limit = 3,fetchLimit=limit): Promis
         Number.isFinite(configuredMax) && configuredMax > 0 ? Math.min(configuredMax,MAX_FILE_BYTES) : MAX_FILE_BYTES);
       if (!(await reserveMedia(env,job.message_id,max))) {
         // Make room before fetching content. The reservation is retried after confirmed deletion.
-        await queueOldMedia(env,now,10,true);
+        await maintainStorage(env,max);
         await env.DB.prepare(`UPDATE media SET status='pending',attempts=attempts-1,lease_until=0,
           next_attempt_at=?,error_code='media_capacity_wait',updated_at=? WHERE message_id=? AND status='processing'`)
           .bind(now+300_000,now,job.message_id).run();
@@ -91,7 +98,8 @@ export async function getMedia(env: Env, messageId: string): Promise<{ row: Medi
   return {row,object};
 }
 
-export async function downloadMedia(env: Env, messageId: string): Promise<Response> {
+export async function downloadMedia(env: Env, messageId: string,exporting=false): Promise<Response> {
+  if(exporting) await holdCleanup(env,true);
   const {row,object} = await getMedia(env,messageId);
   return new Response(object.body, {headers:{
     'Content-Type':row.content_type ?? 'application/octet-stream',

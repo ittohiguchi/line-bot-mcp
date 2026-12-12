@@ -8,7 +8,7 @@
 2. `npm run setup:config`で`project.local.json`を用意する。このコマンドは既存の設定を維持する。
 3. `npx cf auth whoami`でCLIの認証先を確認する。ログインが必要なら`npx cf auth login --no-browser`でデバイス承認へ進む。
 4. 個別設定の`accountId`、`workerName`、`databaseName`、`databaseId`、`mediaBucketName`を対象に合わせる。新規環境では空いているリソース名を選び、既存環境ではIDと用途を照合する。
-5. [保存期間と容量](storage.md)を用途に合わせる。新規導入は履歴90日・ファイル30日を標準とし、既存環境では現在の設定と残したい期間を確認する。
+5. [保存期間と容量](storage.md)を用途に合わせる。新規導入は容量に応じた保存を標準とし、既存環境では現在の設定を引き継ぐ。
 
 既定のNodeが要件外なら、`npm exec --yes --package="node@$(cat .nvmrc)" -- npm ci`の形で指定版を使う。続くコマンドも同じNode版で実行する。
 

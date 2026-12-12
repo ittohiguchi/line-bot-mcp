@@ -42,11 +42,11 @@ it('detects another cleanup batch even when its oldest timestamp stays unchanged
   await env.DB.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<50)
     INSERT INTO events(event_id,conversation_id,event_type,timestamp,received_at)
     SELECT 'same-time-'||x,?,'message',1,1 FROM n`).bind(chat).run();
-  await maintainStorage(env);
+  await maintainStorage({...env,MAX_DATABASE_BYTES:'1'});
   const first=await exportPage(env,base,{after_cursor:0,limit:1});
   const before=await storageStatus(env);
   await env.DB.prepare('UPDATE storage_state SET maintenance_at=0').run();
-  await maintainStorage(env);
+  await maintainStorage({...env,MAX_DATABASE_BYTES:'1'});
   const after=await storageStatus(env);
   expect(after.event_floor).toBe(before.event_floor);
   expect(after.retention_version).toBe(before.retention_version+1);

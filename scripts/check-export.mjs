@@ -17,10 +17,12 @@ async function exercise(options,check) {
     seen.push(req.url);
     assert.equal(req.headers.authorization,`Bearer ${token}`);
     const row=(seq)=>({seq,text:`日本語\n本文${seq}`,message_id:`image-${seq}`,content_type:'image/png',byte_length:5,
+      unavailable:!!options.removed&&seq===1,media_required:!!options.removed&&seq===2,
       media_url:seq===1?(options.foreignUrl??`${base}/media/image-1`):(options.missing?`${base}/media/image-2`:null)});
     if(req.url==='/mcp') {
       const chunks=[];for await(const chunk of req) chunks.push(chunk);
       const message=JSON.parse(Buffer.concat(chunks).toString());
+      if(message.method==='tools/call'&&options.selection) assert.deepEqual(message.params.arguments,{limit:100,...options.selection});
       if(message.method.startsWith('notifications/')) {res.writeHead(204);res.end();return;}
       const result=message.method==='initialize'
         ?{protocolVersion:message.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'export-fixture',version:'1'}}
@@ -32,7 +34,7 @@ async function exercise(options,check) {
       res.writeHead(200,{'Content-Type':'application/x-ndjson','X-Export-Next-Cursor':'2','X-Export-Through-Cursor':'2',
         'X-Export-Retention-Version':'0','X-Export-Has-More':'false','X-Export-Count':'1'});
       res.end(JSON.stringify(row(2))+'\n');
-    } else if(req.url==='/media/image-1') {res.writeHead(200,{'Content-Type':'image/png'});res.end('image');}
+    } else if(req.url==='/media/image-1') {assert.equal(req.headers['x-line-export'],'1');res.writeHead(200,{'Content-Type':'image/png'});res.end('image');}
     else {res.writeHead(404);res.end();}
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -81,5 +83,19 @@ test('preserves an existing output directory and supports a history-only export'
     const result=await exportArchive(base,directory+'-text',{token,media:false});
     assert.equal(result.events,2);assert.equal(result.files,0);assert.equal(result.complete,true);
     assert(seen.every(path=>!path.startsWith('/media/')));
+  });
+});
+test('passes chat, period, and cleanup-plan selections through MCP',async()=>{
+  const selection={conversation_id:'C'+'a'.repeat(32),from:'2026-03-01T00:00:00+09:00',to:'2026-04-01T00:00:00+09:00',cleanup_plan_id:'d9b532c3-c932-4cd6-a218-c12ab31d8fae'};
+  await exercise({selection},async({base,directory})=>{
+    const result=await exportArchive(base,directory,{token,conversation:selection.conversation_id,from:selection.from,to:selection.to,cleanupPlan:selection.cleanup_plan_id});
+    assert.equal(result.complete,true);
+    assert.deepEqual(JSON.parse(await readFile(join(directory,'manifest.json'),'utf8')).selection,selection);
+  });
+});
+test('marks already removed planned events and attachments as incomplete',async()=>{
+  await exercise({removed:true},async({base,directory})=>{
+    const result=await exportArchive(base,directory,{token});
+    assert.equal(result.complete,false);assert.equal(result.unavailableEvents,1);assert.equal(result.unavailableFiles,1);
   });
 });

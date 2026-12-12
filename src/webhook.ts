@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Env } from './types';
 import { AppError, isAllowed, json, readLimited, verifySignature } from './security';
-import { storageStatus } from './storage';
+import { storageStatus,maintainStorage } from './storage';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const eventSchema = z.object({
@@ -26,7 +26,11 @@ export async function receiveWebhook(request: Request, env: Env): Promise<Respon
   try { body = webhookSchema.parse(JSON.parse(new TextDecoder().decode(bytes))); }
   catch { throw new AppError('invalid_webhook', 400); }
   if (!body.events.length) return json({ok:true});
-  const storage=await storageStatus(env);
+  let storage=await storageStatus(env);
+  if(storage.database_bytes>=storage.policy.databaseBytes) {
+    await maintainStorage(env);
+    storage=await storageStatus(env);
+  }
   let capacityBlocked=false;
 
   // Acknowledge only AFTER each event and its durable media job have committed.
@@ -82,7 +86,7 @@ export async function receiveWebhook(request: Request, env: Env): Promise<Respon
       statements.push(
         env.DB.prepare('INSERT INTO unsent_messages (message_id,conversation_id,unsent_at) VALUES (?,?,?) ON CONFLICT DO NOTHING').bind(target,conversation,event.timestamp),
         env.DB.prepare("UPDATE events SET text=NULL,metadata='{}',unsent=1 WHERE message_id=? AND conversation_id=?").bind(target,conversation),
-        env.DB.prepare("UPDATE media SET status='deleting',next_attempt_at=0,updated_at=? WHERE message_id=? AND conversation_id=?").bind(now,target,conversation),
+        env.DB.prepare("UPDATE media SET status='deleting',cleanup_plan_id=NULL,next_attempt_at=0,updated_at=? WHERE message_id=? AND conversation_id=?").bind(now,target,conversation),
       );
     }
     const written=await env.DB.batch(statements);

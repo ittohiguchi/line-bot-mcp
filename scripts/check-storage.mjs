@@ -53,12 +53,11 @@ async function exercise(days,failGet=false) {
     await rm(directory,{recursive:true,force:true});
   }
 }
-test('cf updates the bot lifecycle while preserving other and multipart rules',async()=>{
+test('cf hands retention to the Worker while preserving other and multipart rules',async()=>{
   const {requests,status,output}=await exercise('30');
   assert.equal(status,0,output);
   assert.deepEqual(requests.map(r=>r.method),['GET','PUT']);
-  assert.deepEqual(requests[1].body,{rules:[{...retained,conditions:{prefix:''}},other,{...oldRule,
-    deleteObjectsTransition:{condition:{type:'Age',maxAge:2592000}}}]});
+  assert.deepEqual(requests[1].body,{rules:[{...retained,conditions:{prefix:''}},other]});
 });
 test('disabling age expiry removes only the bot-owned rule',async()=>{
   const {requests,status,output}=await exercise('0');

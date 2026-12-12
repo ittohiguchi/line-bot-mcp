@@ -6,8 +6,7 @@ export function retentionRules(current,days) {
   const age=Number(days)*86400;
   if (!Number.isSafeInteger(age)||age<0) throw new Error('Invalid media retention period.');
   const rules=normalizedRules(current.rules).filter(rule=>rule.id!==ruleId);
-  if (age>0) rules.push({id:ruleId,enabled:true,conditions:{prefix:'line/'},
-    deleteObjectsTransition:{condition:{type:'Age',maxAge:age}}});
+  // Worker cleanup owns the grace period and active export holds.
   return {rules};
 }
 

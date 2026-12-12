@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { readSecret,workerUrl } from './common.mjs';
 
-export async function exportArchive(base,directory,{token,media=true,conversation,header='Authorization'}={}) {
+export async function exportArchive(base,directory,{token,media=true,conversation,from,to,cleanupPlan,header='Authorization'}={}) {
   base=workerUrl(base);
   const destination=resolve(directory);
   await mkdir(destination,{mode:0o700});
@@ -17,7 +17,7 @@ export async function exportArchive(base,directory,{token,media=true,conversatio
   const headers={[header]:header.toLowerCase()==='authorization'?`Bearer ${token}`:token};
   const client=new Client({name:'line-data-export',version:'1.0.0'});
   const manifest={format:'line-bot-mcp-jsonl-v1',origin:base,started_at:new Date().toISOString(),complete:false,
-    events:0,next_cursor:0,through_cursor:null,retention_version:null,media_included:media,attachments:[]};
+    events:0,unavailable_events:0,next_cursor:0,through_cursor:null,retention_version:null,media_included:media,attachments:[]};
   const seen=new Set();
   const persist=async()=>{
     await writeFile(join(destination,'manifest.json.tmp'),JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
@@ -34,13 +34,15 @@ export async function exportArchive(base,directory,{token,media=true,conversatio
   try {
     await persist();
     await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers,redirect:'manual'}}));
-    const response=await client.callTool({name:'line_export_data',arguments:{limit:100,...(conversation?{conversation_id:conversation}:{})}});
+    const selection={...(conversation?{conversation_id:conversation}:{}),...(from?{from}:{}),...(to?{to}:{}),...(cleanupPlan?{cleanup_plan_id:cleanupPlan}:{})};
+    const response=await client.callTool({name:'line_export_data',arguments:{limit:100,...selection}});
     if (response.isError) throw new Error('MCP export could not start.');
     let metadata=response.structuredContent;
     let text=response.content.find(item=>item.type==='resource'&&'text' in item.resource)?.resource.text;
     if (!metadata||typeof text!=='string') throw new Error('MCP export returned an invalid page.');
     manifest.through_cursor=metadata.through_cursor;
     manifest.retention_version=metadata.retention_version;
+    manifest.selection=metadata.selection??selection;
     for (;;) {
       if (!Number.isSafeInteger(metadata.next_cursor)||metadata.next_cursor<manifest.next_cursor||
         (metadata.has_more&&metadata.next_cursor<=manifest.next_cursor)||
@@ -51,12 +53,14 @@ export async function exportArchive(base,directory,{token,media=true,conversatio
       if (records.length!==metadata.count) throw new Error('Export page was incomplete.');
       await history.writeFile(text);
       manifest.events+=records.length;
+      manifest.unavailable_events+=records.filter(row=>row.unavailable).length;
       for (const row of records) {
-        if (!media||!row.media_url||seen.has(row.message_id)) continue;
+        if (!media||(!row.media_url&&!row.media_required)||seen.has(row.message_id)) continue;
         if (!/^[a-zA-Z0-9_-]{1,128}$/.test(row.message_id)) throw new Error('Invalid attachment identifier.');
         seen.add(row.message_id);
+        if(!row.media_url) {manifest.attachments.push({message_id:row.message_id,status:'unavailable'});continue;}
         const url=privateUrl(row.media_url,'media');
-        const file=await fetch(url,{headers,redirect:'manual',signal:AbortSignal.timeout(120_000)});
+        const file=await fetch(url,{headers:{...headers,'X-Line-Export':'1'},redirect:'manual',signal:AbortSignal.timeout(120_000)});
         if (file.status===404||file.status===409) {
           await file.body?.cancel();
           manifest.attachments.push({message_id:row.message_id,status:'unavailable'});
@@ -97,11 +101,11 @@ export async function exportArchive(base,directory,{token,media=true,conversatio
       url.searchParams.set('after_cursor',String(metadata.next_cursor));
       metadata.next_download_url=url.href;
     }
-    manifest.complete=manifest.attachments.every(item=>item.status==='saved');
+    manifest.complete=manifest.unavailable_events===0&&manifest.attachments.every(item=>item.status==='saved');
     manifest.finished_at=new Date().toISOString();
     await persist();
     return {directory:destination,events:manifest.events,files:manifest.attachments.filter(item=>item.status==='saved').length,
-      unavailableFiles:manifest.attachments.filter(item=>item.status==='unavailable').length,complete:manifest.complete};
+      unavailableFiles:manifest.attachments.filter(item=>item.status==='unavailable').length,unavailableEvents:manifest.unavailable_events,complete:manifest.complete};
   } catch(error) {
     manifest.error=error.message;
     await persist();
@@ -112,10 +116,18 @@ export async function exportArchive(base,directory,{token,media=true,conversatio
 if (process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {
     const args=process.argv.slice(2);
-    const media=!args.includes('--no-media');
-    const positional=args.filter(value=>value!=='--no-media');
-    if (positional.length!==2) throw new Error('Usage: npm run export -- WORKER_URL NEW_DIRECTORY [--no-media]');
-    const result=await exportArchive(positional[0],positional[1],{media,token:await readSecret('MCP_AUTH_TOKEN'),header:process.env.MCP_AUTH_HEADER??'Authorization'});
+    const options={media:true};const positional=[];
+    const flags={'--conversation':'conversation','--from':'from','--to':'to','--cleanup-plan':'cleanupPlan'};
+    for(let i=0;i<args.length;i++) {
+      if(args[i]==='--no-media') options.media=false;
+      else if(Object.hasOwn(flags,args[i])) {
+        if(!args[i+1]||args[i+1].startsWith('--')) throw new Error('Missing export option value.');
+        options[flags[args[i]]]=args[++i];
+      } else if(args[i].startsWith('--')) throw new Error('Unknown export option.');
+      else positional.push(args[i]);
+    }
+    if (positional.length!==2) throw new Error('Usage: npm run export -- WORKER_URL NEW_DIRECTORY [--conversation ID] [--from ISO_DATETIME] [--to ISO_DATETIME] [--cleanup-plan ID] [--no-media]');
+    const result=await exportArchive(positional[0],positional[1],{...options,token:await readSecret('MCP_AUTH_TOKEN'),header:process.env.MCP_AUTH_HEADER??'Authorization'});
     console.log(JSON.stringify(result,null,2));
     if (!result.complete) process.exitCode=2;
   } catch(error) {console.error(error.message);process.exitCode=1;}

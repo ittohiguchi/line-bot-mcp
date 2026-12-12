@@ -33,7 +33,7 @@ const worker = {
         if (path==='/mcp') return await handleMcp(request,env);
         if (path==='/export' && request.method==='GET') return await downloadExport(request,env);
         const mediaMatch = path.match(/^\/media\/([a-zA-Z0-9_-]{1,128})$/);
-        if (mediaMatch && request.method==='GET') return await downloadMedia(env,mediaMatch[1]);
+        if (mediaMatch && request.method==='GET') return await downloadMedia(env,mediaMatch[1],request.headers.get('X-Line-Export')==='1');
         const approval = path.match(/^\/admin\/approvals\/([a-f0-9]{64})$/);
         if (approval && request.method==='GET') {
           const row = await getSend(env,approval[1]);

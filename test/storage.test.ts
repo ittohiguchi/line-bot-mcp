@@ -9,7 +9,7 @@ import { maintainStorage,reserveMedia,storageStatus } from '../src/storage';
 import { meterDatabase } from './meter-db';
 import { seedMaintenanceFixture } from './maintenance-fixture';
 
-const env=bindings as unknown as Env;
+const env={...(bindings as unknown as Env),HISTORY_RETENTION_DAYS:'90',MEDIA_RETENTION_DAYS:'30'};
 const chat=`C${'a'.repeat(32)}`;
 const DAY=86_400_000;
 function event(id:string,timestamp=Date.now(),image=false) {
@@ -27,23 +27,35 @@ async function rerun(custom=env) {
   await env.DB.prepare('UPDATE storage_state SET maintenance_at=0').run();
   await maintainStorage(custom);
 }
+async function afterGrace(custom=env) {
+  await maintainStorage(custom);
+  await env.DB.prepare('UPDATE cleanup_plans SET delete_after=0').run();
+  await rerun(custom);
+}
 afterEach(()=>vi.unstubAllGlobals());
 
 it('keeps a dense cleanup sweep inside the daily D1 maintenance allowance',async()=>{
-  await seedMaintenanceFixture(env.DB);
+  await seedMaintenanceFixture(env.DB,1500);
+  const planning=meterDatabase(env.DB);
+  await maintainStorage({...env,DB:planning.database});
+  expect(planning.totals.calls).toBeLessThanOrEqual(3);
+  expect(planning.totals.rowsWritten).toBeLessThanOrEqual(12000);
+  expect(planning.totals.rowsRead).toBeLessThanOrEqual(60000);
+  expect(await env.DB.prepare('SELECT COUNT(*) n FROM cleanup_items').first('n')).toBe(2000);
+  await env.DB.prepare('UPDATE cleanup_plans SET delete_after=0').run();
+  await env.DB.prepare('UPDATE storage_state SET maintenance_at=0').run();
   const meter=meterDatabase(env.DB);
   await maintainStorage({...env,DB:meter.database});
   expect(meter.totals.calls).toBeLessThanOrEqual(3);
-  expect(meter.totals.rowsWritten).toBeLessThanOrEqual(700);
-  expect(meter.totals.rowsRead).toBeLessThanOrEqual(2500);
-  console.info('maintenance-cost',JSON.stringify({...meter.totals,dailyWritesAt24Runs:meter.totals.rowsWritten*24}));
+  expect(meter.totals.rowsWritten).toBeLessThanOrEqual(1000);
+  expect(meter.totals.rowsRead).toBeLessThanOrEqual(30000);
 });
 
 it('expires history in bounded batches, reports cursor gaps, and ignores old redeliveries',async()=>{
   const old=event('old',Date.now()-91*DAY,true);
   await ingest([old,event('recent')]);
   const before=await getUpdates(env,'https://example.test',0,10);
-  await maintainStorage(env);
+  await afterGrace(env);
   const after=await getUpdates(env,'https://example.test',0,10);
   expect(after.events.map(e=>e.event_id)).toEqual(['recent']);
   expect(after.history_pruned).toBe(true);
@@ -65,7 +77,7 @@ it('expires media before history and releases capacity only after successful R2 
   vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response('12345')));
   await processMedia(custom);
   await env.DB.prepare('UPDATE media SET created_at=?').bind(Date.now()-31*DAY).run();
-  await maintainStorage(custom);
+  await afterGrace(custom);
   const failing={...custom,MEDIA:{delete:async()=>{throw new Error('temporary outage');}} as unknown as R2Bucket};
   await processMedia(failing);
   expect((await storageStatus(env)).media_bytes).toBe(5);
@@ -137,7 +149,8 @@ it('compacts completed send text while preserving idempotency and pending approv
   const sent=await pushMessage(env,chat,'once','stable-key');
   await pushMessage({...env,SEND_POLICY:'approval'},chat,'awaiting','approval-key');
   await env.DB.prepare('UPDATE outbox SET updated_at=?').bind(Date.now()-91*DAY).run();
-  await maintainStorage(env);
+  await env.DB.prepare("UPDATE events SET timestamp=? WHERE direction='out'").bind(Date.now()-91*DAY).run();
+  await afterGrace(env);
   expect(await env.DB.prepare('SELECT text FROM outbox WHERE id=?').bind(sent.send_id).first('text')).toBe('');
   expect(await env.DB.prepare("SELECT text FROM outbox WHERE status='awaiting_approval'").first('text')).toBe('awaiting');
   expect((await pushMessage(env,chat,'once','stable-key')).status).toBe('accepted');
@@ -149,14 +162,14 @@ it('prunes oldest history at the size threshold even with age expiry disabled',a
   await ingest([event('old',1000),event('new',2000)]);
   const size=(await storageStatus(env)).database_bytes;
   const custom={...env,HISTORY_RETENTION_DAYS:'0',MEDIA_RETENTION_DAYS:'0',MAX_DATABASE_BYTES:String(Math.ceil(size/0.95))};
-  await maintainStorage(custom);
+  await afterGrace(custom);
   expect(await env.DB.prepare('SELECT COUNT(*) n FROM events').first('n')).toBe(0);
   expect((await storageStatus(env)).event_floor).toBe(2000);
 });
 
 it('limits each history sweep to 25 events and keeps receive cursors increasing',async()=>{
   await ingest(Array.from({length:105},(_,i)=>event(`old-${i}`,Date.now()-100*DAY+i)));
-  await maintainStorage(env);
+  await afterGrace(env);
   expect(await env.DB.prepare('SELECT COUNT(*) n FROM events').first('n')).toBe(80);
   for(let i=0;i<4;i++) await rerun();
   await ingest([event('new')]);
@@ -166,7 +179,7 @@ it('limits each history sweep to 25 events and keeps receive cursors increasing'
 });
 
 it('pauses new writes at capacity while continuing unsend redaction',async()=>{
-  await ingest([event('existing')]);
+  await ingest([event('existing',1000)]);
   const full={...env,MAX_DATABASE_BYTES:'1'};
   await expect(ingest([event('new')],full)).rejects.toThrow('storage_capacity_retry_later');
   await expect(pushMessage(full,chat,'new','capacity-key')).rejects.toThrow('storage_capacity_retry_later');
@@ -175,13 +188,12 @@ it('pauses new writes at capacity while continuing unsend redaction',async()=>{
   expect(await env.DB.prepare("SELECT text FROM events WHERE event_id='existing'").first('text')).toBeNull();
 });
 
-it('reclaims D1 storage and resumes ingestion after a capacity pause',async()=>{
+it('reclaims D1 storage at the hard limit and accepts the incoming event',async()=>{
   await ingest(Array.from({length:10},(_,i)=>({...event(`large-${i}`,1000+i),
     message:{id:`large-${i}`,type:'text',text:'x'.repeat(50000)}})));
   const size=(await storageStatus(env)).database_bytes;
   const custom={...env,HISTORY_RETENTION_DAYS:'0',MAX_DATABASE_BYTES:String(size-1)};
-  await expect(ingest([event('paused')],custom)).rejects.toThrow('storage_capacity_retry_later');
-  await maintainStorage(custom);
+  expect((await ingest([event('arriving')],custom)).status).toBe(200);
   expect((await storageStatus(env)).database_bytes).toBeLessThan(size-1);
   expect((await ingest([event('resumed')],custom)).status).toBe(200);
 });
